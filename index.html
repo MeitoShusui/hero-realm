@@ -1292,7 +1292,7 @@ function updateProjectiles(dt) {
             if (!b.pierce) { b.dead = true; break; }
           }
         }
-      } else if (!G.dead && Math.hypot(p.x - b.x, (p.y - 8) - b.y) < p.r + b.r + 2) {
+      } else if (b.from === 'e' && !G.dead && Math.hypot(p.x - b.x, (p.y - 8) - b.y) < p.r + b.r + 2) {
         if (p.iT <= 0) { hurtPlayer(b.dmg); if (b.type === 'efrost') p.slowT = 1.5; b.dead = true; }
       }
     }
@@ -1790,7 +1790,7 @@ function renderPanel() {
     for (let i = 0; i < 24; i++) { const it = G.inv[i]; inv += `<div class="cell" ${it ? `style="border-color:${RARITY[it.rarity].color}" data-inv="${i}"` : ''}>${it ? `<img src="${itemIcon(it, 48)}">` : ''}</div>`; }
     $side.innerHTML = `${tabs}<h3>Çanta</h3><div class="hint" style="margin:0 0 6px">Altın: <b style="color:#ffd54a">${G.gold}</b> · Parşömen: ${G.scrolls || 0} · Detaylı istatistikler için [C]</div>
       <div class="eqgrid">${eq}</div><div class="invgrid">${inv}</div>
-      <div class="hint">Sol tık: kuşan · Sağ tık: sat (${nearTrader() ? 'tüccarda tam fiyat' : 'her yerde yarı fiyat'})</div>`;
+      <div class="hint">Sağ tık: kuşan / çıkar · ${nearTrader() ? '<b style="color:#ffd54a">Sol tık: sat</b>' : 'Satmak için şehirdeki tüccara git'}</div>`;
   } else if (G.tab === 'skills') {
     const sk = CLASSES[G.cls].skills.map(s => {
       const r = G.ranks[s.id] || 0;
@@ -1805,7 +1805,7 @@ function renderPanel() {
       <div class="skill"><img src="${atlasIcon('flask_big_blue', 40)}"><div class="d"><b>Mana İksiri</b><br>Mananın %60'ını doldurur. (${G.pots.mp} adet)</div><button class="btn" style="flex:0 0 auto" ${G.gold < 20 ? 'disabled' : ''} onclick="buy('mp')">20 altın</button></div>
       <div class="skill"><img src="${scrollIcon().toDataURL()}" style="image-rendering:pixelated"><div class="d"><b>Şehre Dönüş Parşömeni</b><br>[B] ile yanında köye açılan bir portal yaratır. (${G.scrolls || 0} adet)</div><button class="btn" style="flex:0 0 auto" ${G.gold < 25 ? 'disabled' : ''} onclick="buy('scroll')">25 altın</button></div>
       <div class="skill"><img src="${atlasIcon('chest_full_open_anim_f0', 40)}"><div class="d"><b>Gizemli Sandık</b><br>Seviyene uygun, en az Büyülü bir eşya.</div><button class="btn" style="flex:0 0 auto" ${G.gold < 120 ? 'disabled' : ''} onclick="buy('box')">120 altın</button></div>
-      <div class="hint">Altın: ${G.gold} · Eşyalarını Çanta sekmesinde sağ tıkla satabilirsin.</div>`;
+      <div class="hint">Altın: ${G.gold} · Satmak için soldaki çantanda eşyaya <b style="color:#ffd54a">sol tıkla</b>.</div>`;
   }
   bindPanel();
 }
@@ -1813,8 +1813,8 @@ function nearTrader() { const n = NPCS.find(q => q.id === 'trader'); return !!(G
 function bindPanel() {
   $side.querySelectorAll('[data-inv]').forEach(el => {
     const i = +el.dataset.inv;
-    el.onclick = () => equip(i);
-    el.oncontextmenu = ev => { ev.preventDefault(); sell(i); };
+    el.onclick = () => { if (nearTrader()) sell(i); else toast('Eşya satmak için şehirdeki tüccara git'); };
+    el.oncontextmenu = ev => { ev.preventDefault(); equip(i); };
     el.onmouseenter = ev => showTip(G.inv[i], ev);
     el.onmousemove = moveTip; el.onmouseleave = hideTip;
   });
@@ -1822,7 +1822,7 @@ function bindPanel() {
     const s = el.dataset.eq;
     el.onmouseenter = ev => G.eq[s] && showTip(G.eq[s], ev, true);
     el.onmousemove = moveTip; el.onmouseleave = hideTip;
-    el.onclick = () => unequip(s);
+    el.oncontextmenu = ev => { ev.preventDefault(); unequip(s); };
   });
 }
 function showTip(it, ev, equipped) {
@@ -1850,7 +1850,8 @@ function unequip(s) {
 }
 function sell(i) {
   const it = G.inv[i]; if (!it) return;
-  const v = nearTrader() ? it.value : Math.ceil(it.value / 2);
+  if (!nearTrader()) { toast('Eşya satmak için şehirdeki tüccara git'); return; }
+  const v = it.value;
   G.gold += v; G.inv.splice(i, 1); sfx('gold'); hideTip(); renderPanel(); save();
 }
 function buy(k) {
@@ -2013,12 +2014,13 @@ function frame(ts) {
   const t = ts / 1000;
   const dt = Math.min(0.05, Math.max(0, t - lastT));
   lastT = t; now = t;
-  if (G && !G.dead && $ov.style.display !== 'flex') { if (G.hs > 0) G.hs -= dt; else update(dt); }
+  if (G && !G.dead && ($ov.style.display !== 'flex' || netNoPause())) { if (G.hs > 0) G.hs -= dt; else update(dt); }
   else if (G && G.dead) { for (const q of G.parts) { q.t += dt; q.x += q.vx * dt; q.y += q.vy * dt; } G.parts = G.parts.filter(q => q.t < q.life); }
   render();
   if ($ov.style.display === 'flex') drawPreview();
   requestAnimationFrame(frame);
 }
+function netNoPause() { return false; }
 let worldsBuilt = false;
 function onAtlasReady() {
   if (!atlasReady || !townReady || worldsBuilt) return;
@@ -5551,7 +5553,7 @@ function netTick(dt) {
   netPresence({
     v: 1, n: G.name, lv: G.level, c: G.cls, l: G.lvId, z: (zoneAt(p.x, p.y) || {}).name || '',
     x: Math.round(p.x), y: Math.round(p.y), f: p.face, m: p.moving ? 1 : 0, mt: p.mounted ? 1 : 0, dead: G.dead ? 1 : 0,
-    hp: Math.round(clamp(p.hp / st.hp, 0, 1) * 100) / 100, ro: spec ? spec.role : '', ti: G.title || '', pet: G.pet || '', d: netSpec(), a: NET.actN,
+    hp: Math.round(clamp(p.hp / st.hp, 0, 1) * 100) / 100, ro: spec ? spec.role : '', ti: G.title || '', pet: G.pet || '', d: netSpec(), a: NET.actN, st: p.stealthT > 0 ? 1 : 0,
   });
 }
 function netSendChat(m) {
@@ -5759,7 +5761,7 @@ function p2pStartHost(cb) {
   });
   peer.on('connection', conn => {
     conn.on('open', () => { NETP.conns[conn.peer] = conn; });
-    conn.on('data', d => { if (d && d.t === 'p' && p2pOkPres(d.s)) NETP.pres[conn.peer] = d.s; });
+    conn.on('data', d => { if (d && d.t === 'p' && p2pOkPres(d.s)) NETP.pres[conn.peer] = d.s; else if (d && typeof d === 'object') p2pHostMsg(conn.peer, d); });
     const gone = () => { delete NETP.conns[conn.peer]; delete NETP.pres[conn.peer]; };
     conn.on('close', gone); conn.on('error', gone);
   });
@@ -5780,7 +5782,7 @@ function p2pJoin(code) {
     const conn = peer.connect(p2pId(code), { reliable: true });
     NETP.hostConn = conn;
     conn.on('open', () => { p2pSetConn(true); netLog(`${code} odasına bağlandın`, '#8fe08f'); try { conn.send({ t: 'p', s: NETP.myPres }); } catch (e) { } });
-    conn.on('data', d => { if (d && d.t === 'all' && Array.isArray(d.list)) p2pDeliver(d.list.slice(0, 32)); });
+    conn.on('data', d => { if (d && d.t === 'all' && Array.isArray(d.list)) p2pDeliver(d.list.slice(0, 32)); else if (d && typeof d === 'object') p2pGuestMsg(d); });
     conn.on('close', () => { p2pSetConn(false); p2pDeliver([]); netLog('Oda kapandı (kurucu ayrıldı)', '#ff8a7a'); toast('Oda kapandı: kurucu oyundan çıktı'); });
   });
   peer.on('error', e => {
@@ -5841,6 +5843,270 @@ drawNetHUD = function () {
 (function () {
   const code = new URLSearchParams(location.search).get('oda');
   if (code) setTimeout(() => p2pJoin(code), 300);
+})();
+
+// =====================================================================
+// GENİŞLETME PAKETİ 17: Ortak yaratıklar (davet linki odalarında)
+//  - Dünya haritaları sabit tohumla üretilir: herkeste birebir aynı.
+//  - Oda kurucusu (host) aynı bölgedeki yaratıkları yönetir; yaratıklar en yakın oyuncuyu kovalar.
+//  - Misafirler kurucunun yaratıklarını görür; vuruşları kurucuya iletilir, öldürülen yaratıktan
+//    yakındaki herkes XP ve kendi ganimetini alır.
+// =====================================================================
+// ---- sabit tohumlu dünya üretimi
+function mulberry32(a) { return function () { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const _buildWorlds17 = buildWorlds;
+buildWorlds = function () {
+  const R = Math.random; Math.random = mulberry32(20261202);
+  try { _buildWorlds17(); } finally { Math.random = R; }
+  for (const id in LEVELS) { const L = LEVELS[id]; if (L.nodes && L.exits) L.nodes = L.nodes.filter(n => !L.exits.some(x => Math.hypot(x.x - n.x, x.y - n.y) < 48)); }
+};
+
+const NETM = { seq: 0, lv: null, t: -99, map: {}, sendT: 0 };
+const SYNC_OK = id => id && id !== 'rift' && !(LEVELS[id] && LEVELS[id].house);
+function isHost() { return !!(NETP.host && NETP.peer && Object.keys(NETP.conns).length); }
+function mirrorOn() { return !NETP.host && NETP.connected && G && NETM.lv === G.lvId && now - NETM.t < 1.5 && SYNC_OK(G.lvId); }
+
+// ---------------- KURUCU ----------------
+function hostGhosts() {
+  const out = [];
+  if (!G) return out;
+  for (const id in NETP.pres) {
+    if (id === NETP.peer.id) continue;
+    const s = NETP.pres[id];
+    if (!s || !s.n || s.l !== G.lvId || s.dead || !Number.isFinite(+s.x)) continue;
+    out.push({ ghost: id, x: +s.x, y: +s.y, r: 4, iT: 0, hp: 1, slowT: 0, stealthT: s.st ? 1 : 0, face: +s.f || 1, mounted: false });
+  }
+  return out;
+}
+const _updateEnemies17 = updateEnemies;
+updateEnemies = function (dt) {
+  if (mirrorOn()) { mirrorTick(dt); return; }
+  if (!isHost() || !SYNC_OK(G.lvId)) return _updateEnemies17(dt);
+  const ghosts = hostGhosts();
+  if (!ghosts.length) return _updateEnemies17(dt);
+  const real = G.p, realDead = G.dead, all = G.enemies;
+  const targets = [{ p: real, dead: realDead, list: [] }].concat(ghosts.map(g => ({ p: g, dead: false, list: [] })));
+  for (const e of all) {
+    let best = targets[0], bd = realDead ? 1e9 : Math.hypot(real.x - e.x, real.y - e.y);
+    if (e.alive) for (let i = 1; i < targets.length; i++) { const d = Math.hypot(targets[i].p.x - e.x, targets[i].p.y - e.y); if (d < bd) { bd = d; best = targets[i]; } }
+    best.list.push(e);
+  }
+  const merged = [];
+  try {
+    for (const tg of targets) {
+      if (!tg.list.length) continue;
+      G.p = tg.p; G.dead = tg.dead; G.enemies = tg.list;
+      const pl = G.proj.length, tl = G.tele.length;
+      _updateEnemies17(dt);
+      if (tg.p.ghost) { for (let i = pl; i < G.proj.length; i++) G.proj[i].tgt = tg.p.ghost; for (let i = tl; i < G.tele.length; i++) G.tele[i].tgt = tg.p.ghost; }
+      for (const e of G.enemies) merged.push(e);
+    }
+  } finally {
+    G.p = real; G.dead = realDead;
+    all.length = 0; for (const e of merged) all.push(e);
+    G.enemies = all;
+  }
+};
+// misafire hasar
+function netHurtGhost(id, v, src) {
+  const c = NETP.conns[id]; if (!c || !c.open) return;
+  try { c.send({ t: 'hurt', v: Math.round(v), fr: src && src.elite && src.elite.includes('frost') ? 1 : 0 }); } catch (e) { }
+}
+const _hurtPlayer17 = hurtPlayer;
+hurtPlayer = function (v, src) {
+  if (G && G.p && G.p.ghost) { netHurtGhost(G.p.ghost, v, src); G.p.iT = 0.35; return; }
+  return _hurtPlayer17(v, src);
+};
+// kurucuda düşman mermileri ve telgraflar misafirlere de çarpar
+const _updateProjectiles17 = updateProjectiles;
+updateProjectiles = function (dt) {
+  if (isHost() && SYNC_OK(G.lvId)) {
+    const ghosts = hostGhosts();
+    if (ghosts.length) {
+      for (const b of G.proj) {
+        if (b.from !== 'e' || b.dead) continue;
+        for (const g of ghosts) if (Math.hypot(g.x - b.x, (g.y - 8) - b.y) < 4 + b.r + 2) { netHurtGhost(g.ghost, b.dmg, null); b.dead = true; break; }
+      }
+      for (const t of G.tele) {
+        if (t.done || t.t + dt < t.delay) continue;
+        for (const g of ghosts) if (Math.hypot(g.x - t.x, g.y - t.y) < t.r + 4) netHurtGhost(g.ghost, t.dmg, null);
+      }
+    }
+  }
+  return _updateProjectiles17(dt);
+};
+// misafir vuruşu
+function p2pHostMsg(id, d) {
+  if (!G) return;
+  if (d.t === 'hit') {
+    if (d.lv !== G.lvId) return;
+    const e = G.enemies.find(q => q.nid === d.nid); if (!e || !e.alive) return;
+    const dmg = clamp(+d.dmg || 0, 0, e.max * 2 + 1e5); if (!dmg) return;
+    if (d.slow) e.slowT = Math.max(e.slowT || 0, clamp(+d.slow, 0, 4));
+    if (d.stun) e.stunT = Math.max(e.stunT || 0, clamp(+d.stun, 0, 3));
+    if (d.pd) { e.poisonT = Math.max(e.poisonT || 0, 4); e.poisonD = Math.max(e.poisonD || 0, clamp(+d.pd, 0, 2)); }
+    NETM.byGuest = id;
+    _hitEnemyBase17(e, 0, { fixed: dmg, kb: 0, silent: true });
+    NETM.byGuest = null;
+  }
+}
+const _hitEnemyBase17 = hitEnemy;
+const _killEnemy17 = killEnemy;
+killEnemy = function (e) {
+  if (!e.alive) return;
+  if (isHost() && SYNC_OK(G.lvId) && e.nid) {
+    const msg = { t: 'kill', nid: e.nid, lv: G.lvId };
+    for (const id in NETP.conns) { const c = NETP.conns[id]; if (c.open) try { c.send(msg); } catch (x) { } }
+  }
+  return _killEnemy17(e);
+};
+// anlık görüntü yayını
+setInterval(() => {
+  if (!G || !isHost() || !SYNC_OK(G.lvId)) return;
+  const ghosts = hostGhosts(); if (!ghosts.length) return;
+  const en = [];
+  for (const e of G.enemies) {
+    if (!e.nid) e.nid = ++NETM.seq;
+    if (!e.d.boss && !ghosts.some(g => Math.abs(g.x - e.x) < 520 && Math.abs(g.y - e.y) < 420)) continue;
+    en.push([e.nid, e.type, Math.round(e.x), Math.round(e.y), Math.round(e.hp), Math.round(e.max), e.lvl, e.alive ? 1 : 0, e.face, e.moving ? 1 : 0,
+      e.elite ? e.elite.join(',') : '', e.elite ? e.ename : '', e.sc || 0, e.zone || '', e.phase || 1, e.noRespawn ? 1 : 0, e.wind > 0 ? 1 : 0, e.slowT > 0 ? 1 : 0, e.poisonT > 0 ? 1 : 0, e.stunT > 0 ? 1 : 0]);
+  }
+  const pr = G.proj.filter(b => b.from === 'e').slice(0, 60).map(b => [b.type, Math.round(b.x), Math.round(b.y), Math.round(b.vx), Math.round(b.vy), Math.round(b.r || 4)]);
+  const te = G.tele.slice(0, 40).map(t => [Math.round(t.x), Math.round(t.y), Math.round(t.r), +t.t.toFixed(2), +t.delay.toFixed(2), t.color || '']);
+  const msg = { t: 'en', lv: G.lvId, en, pr, te };
+  for (const id in NETP.conns) { const c = NETP.conns[id], s = NETP.pres[id]; if (c.open && s && s.l === G.lvId) try { c.send(msg); } catch (x) { } }
+}, 100);
+
+// ---------------- MİSAFİR ----------------
+function p2pGuestMsg(d) {
+  if (!G) return;
+  if (d.t === 'hurt') {
+    if (G.dead || G.p.iT > 0) return;
+    const v = clamp(+d.v || 0, 0, 1e6); if (!v) return;
+    _hurtPlayer17(v, null);
+    if (d.fr) G.p.slowT = 1.5;
+  } else if (d.t === 'en') {
+    if (d.lv !== G.lvId || !SYNC_OK(G.lvId) || !Array.isArray(d.en)) return;
+    applySnapshot(d);
+  } else if (d.t === 'kill') {
+    if (d.lv !== G.lvId || !mirrorOn()) return;
+    const e = NETM.map[d.nid];
+    if (e && e.alive) {
+      if (Math.hypot(e.x - G.p.x, e.y - G.p.y) < 340 && !G.dead) { NETM.local = true; killEnemy(e); NETM.local = false; }
+      else e.alive = false;
+    }
+  }
+}
+function applySnapshot(d) {
+  const first = NETM.lv !== G.lvId || now - NETM.t > 1.5;
+  NETM.lv = G.lvId; NETM.t = now;
+  if (first) NETM.map = {};
+  const seen = new Set(), list = [];
+  for (const a of d.en.slice(0, 200)) {
+    if (!Array.isArray(a)) continue;
+    const [nid, type, x, y, hp, max, lvl, alive, face, moving, el, ename, sc, zone, phase, noR, wind, slow, pois, stun] = a;
+    if (!EDEF[type] || !Number.isFinite(+x) || !Number.isFinite(+y)) continue;
+    seen.add(nid);
+    let e = NETM.map[nid];
+    if (!e) {
+      const L = clamp(+lvl || 1, 1, 99), arr = G.enemies; const tmp = []; G.enemies = tmp;
+      e = spawnEnemy(type, +x, +y, L); G.enemies = arr;
+      e.nid = nid; e.mirror = true; e.max = +max || e.max; e.hp = clamp(+hp, 0, e.max); e.tx = +x; e.ty = +y;
+      e.zone = zone || null; e.noRespawn = !!noR; e.alive = !!alive;
+      if (el) { e.elite = String(el).split(',').filter(k => ELITE_AFF[k]).slice(0, 3); if (!e.elite.length) e.elite = null; else e.ename = netSafeStr(ename, 60); }
+      if (sc) e.sc = clamp(+sc, 0.5, 3);
+      NETM.map[nid] = e;
+    } else {
+      e.tx = +x; e.ty = +y; e.max = +max || e.max;
+      if (e.alive) e.hp = Math.min(e.hp, clamp(+hp, 0, e.max));
+      if (!alive && e.alive) { e.alive = false; e.respawn = 0; }
+      if (alive && !e.alive) { e.deadT = (e.deadT || 0) + 0.1; if (e.deadT > 2.5) { e.alive = true; e.hp = +hp; e.deadT = 0; } }
+    }
+    e.face = +face < 0 ? -1 : 1; e.moving = !!moving; e.phase = +phase || 1; e.wind = wind ? 0.1 : 0;
+    e.slowT = slow ? 0.2 : 0; e.poisonT = pois ? 0.2 : 0; e.stunT = stun ? 0.2 : 0;
+    list.push(e);
+  }
+  for (const k in NETM.map) if (!seen.has(+k) && !seen.has(k)) delete NETM.map[k];
+  G.enemies.length = 0; for (const e of list) G.enemies.push(e);
+  // düşman mermileri ve telgraflar (görsel)
+  if (Array.isArray(d.pr)) {
+    G.proj = G.proj.filter(b => b.from !== 'm');
+    for (const q of d.pr.slice(0, 60)) { if (!Array.isArray(q)) continue; const ty = ['efire', 'efrost', 'edark'].includes(q[0]) ? q[0] : 'edark'; G.proj.push({ from: 'm', type: ty, x: +q[1], y: +q[2], vx: +q[3], vy: +q[4], r: clamp(+q[5], 1, 20), dmg: 0, t: 0, life: 0.25, hit: new Set() }); }
+  }
+  if (Array.isArray(d.te)) G.tele = d.te.slice(0, 40).filter(Array.isArray).map(q => ({ x: +q[0], y: +q[1], r: clamp(+q[2], 1, 200), t: +q[3], delay: +q[4], dmg: 0, done: true, mirror: true, color: /^#[0-9a-f]{3,8}$/i.test(q[5]) ? q[5] : '#ff3030' }));
+}
+function mirrorTick(dt) {
+  for (const e of G.enemies) {
+    if (!e.alive) continue;
+    e.anim += dt; e.t += dt; e.flash = Math.max(0, e.flash - dt * 6);
+    if (e.tx != null) { const k = Math.min(1, dt * 12); if (Math.hypot(e.tx - e.x, e.ty - e.y) > 80) { e.x = e.tx; e.y = e.ty; } else { e.x += (e.tx - e.x) * k; e.y += (e.ty - e.y) * k; } }
+  }
+}
+// misafir vuruşlarını kurucuya ilet
+const _hitEnemy17 = hitEnemy;
+hitEnemy = function (e, mult, o) {
+  if (!e || !e.mirror || !mirrorOn()) return _hitEnemy17(e, mult, o);
+  if (!e.alive) return;
+  const hp0 = e.hp, slow0 = e.slowT, pd0 = e.poisonD;
+  _hitEnemy17(e, mult, o);
+  const dmg = hp0 - e.hp;
+  if (dmg > 0 && NETP.hostConn && NETP.hostConn.open) {
+    const m = { t: 'hit', lv: G.lvId, nid: e.nid, dmg: Math.round(dmg) };
+    if (e.slowT > slow0 + 0.05) m.slow = +e.slowT.toFixed(1);
+    if (e.stunT > 0.25) m.stun = +e.stunT.toFixed(1);
+    if (e.poisonD > (pd0 || 0)) m.pd = +e.poisonD.toFixed(2);
+    try { NETP.hostConn.send(m); } catch (x) { }
+  }
+};
+
+// ---------------- Tüccar açıkken yan çanta penceresi ----------------
+let $side2 = null;
+function renderSide2() {
+  if (!$side2) {
+    $side2 = document.createElement('div'); $side2.className = 'panel'; $side2.id = 'side2';
+    $side2.style.cssText = 'right:400px;top:50%;transform:translateY(-50%);width:330px;max-height:86vh;overflow:auto;padding:10px 12px;display:none';
+    document.body.appendChild($side2);
+  }
+  const show = G && G.panel && G.tab === 'shop' && nearTrader();
+  if (!show) { $side2.style.display = 'none'; return; }
+  $side2.style.display = 'block';
+  const eq = SLOTS.map(s => { const it = G.eq[s]; return `<div class="cell" style="border-color:${it ? RARITY[it.rarity].color : '#3a2c1c'}" data-eq2="${s}">${it ? `<img src="${itemIcon(it, 48)}">` : ''}<div class="lbl">${SLOT_NAME[s]}</div></div>`; }).join('');
+  let inv = '';
+  for (let i = 0; i < 24; i++) { const it = G.inv[i]; inv += `<div class="cell" ${it ? `style="border-color:${RARITY[it.rarity].color}" data-inv2="${i}"` : ''}>${it ? `<img src="${itemIcon(it, 48)}"><div class="lbl" style="color:#ffd54a">${it.value}</div>` : ''}</div>`; }
+  $side2.innerHTML = `<h3>Çanta</h3><div class="hint" style="margin:0 0 6px">Altın: <b style="color:#ffd54a">${G.gold}</b></div>
+    <div class="eqgrid">${eq}</div><div class="invgrid">${inv}</div>
+    <div class="hint"><b style="color:#ffd54a">Sol tık: sat</b> · Sağ tık: kuşan / çıkar</div>`;
+  $side2.querySelectorAll('[data-inv2]').forEach(el => {
+    const i = +el.dataset.inv2;
+    el.onclick = () => sell(i);
+    el.oncontextmenu = ev => { ev.preventDefault(); equip(i); };
+    el.onmouseenter = ev => showTip(G.inv[i], ev); el.onmousemove = moveTip; el.onmouseleave = hideTip;
+  });
+  $side2.querySelectorAll('[data-eq2]').forEach(el => {
+    const s = el.dataset.eq2;
+    el.oncontextmenu = ev => { ev.preventDefault(); unequip(s); };
+    el.onmouseenter = ev => G.eq[s] && showTip(G.eq[s], ev, true); el.onmousemove = moveTip; el.onmouseleave = hideTip;
+  });
+}
+const _renderPanel17 = renderPanel;
+renderPanel = function () { _renderPanel17.apply(this, arguments); renderSide2(); };
+const _closePanel17 = closePanel;
+closePanel = function () { _closePanel17.apply(this, arguments); if ($side2) $side2.style.display = 'none'; };
+
+// ---------------- Çevrimiçiyken oyun durmaz; kurucu sekmesi arka plandayken de dünya işler ----------------
+netNoPause = function () { return !!(G && NET.room && NET.peers.length && (isHost() || mirrorOn())); };
+(function () {
+  try {
+    const src = 'setInterval(function(){postMessage(0)},50)';
+    const w = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+    w.onmessage = () => {
+      if (!document.hidden || !G || G.dead || !isHost()) return;
+      const t = performance.now() / 1000;
+      let dt = Math.min(0.5, Math.max(0, t - lastT));
+      lastT = t; now = t;
+      while (dt > 0) { const s = Math.min(1 / 30, dt); try { update(s); } catch (e) { } dt -= s; }
+    };
+  } catch (e) { }
 })();
 
 </script>
