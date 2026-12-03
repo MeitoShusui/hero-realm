@@ -1424,7 +1424,7 @@ function render() {
   const list = [];
   for (const [x, y] of COLUMNS) list.push({ y: (y + 1) * T, draw: () => spr('column', x * T + 8, (y + 1) * T) });
   for (const c of G.chests) list.push({ y: c.y, draw: () => { const f = c.open ? Math.min(2, Math.floor(c.t * 10)) : 0; spr(`chest_full_open_anim_f${f}`, c.x, c.y); if (!c.open && Math.hypot(c.x - G.p.x, c.y - G.p.y) < 22) prompt(c.x, c.y - 18, 'E'); } });
-  for (const n of NPCS) list.push({ y: n.y, draw: () => { shadow(n.x, n.y, 6); spr(frameAt(n.sprite, 'idle', now, 6), n.x, n.y + 2, { flip: G.p.x < n.x }); if (Math.hypot(n.x - G.p.x, n.y - G.p.y) < 26) prompt(n.x, n.y - 28, 'E'); } });
+  for (const n of NPCS) list.push({ y: n.y, draw: () => { drawNpc(n); if (Math.hypot(n.x - G.p.x, n.y - G.p.y) < 26) prompt(n.x, n.y - 28, 'E'); } });
   for (const e of G.enemies) if (e.alive) list.push({ y: e.y, draw: () => drawEnemy(e) });
   if (!G.dead) list.push({ y: G.p.y, draw: drawPlayer });
   featSorted(list);
@@ -2021,6 +2021,7 @@ function frame(ts) {
   requestAnimationFrame(frame);
 }
 function netNoPause() { return false; }
+function drawNpc(n) { shadow(n.x, n.y, 6); spr(frameAt(n.sprite, 'idle', now, 6), n.x, n.y + 2, { flip: G.p.x < n.x }); }
 let worldsBuilt = false;
 function onAtlasReady() {
   if (!atlasReady || !townReady || worldsBuilt) return;
@@ -6108,6 +6109,109 @@ netNoPause = function () { return !!(G && NET.room && NET.peers.length && (isHos
     };
   } catch (e) { }
 })();
+
+// =====================================================================
+// GENİŞLETME PAKETİ 18: Doğal NPC bekleme animasyonu + Öğretici (geçilebilir)
+// =====================================================================
+// ---- NPC'ler: çoğu zaman sakin durur, arada kısa bir kıpırdanma yapar, oyuncu yakındaysa ona döner
+drawNpc = function (n) {
+  if (n._ph == null) { n._ph = hash(Math.round(n.x), Math.round(n.y), 7) * 20; n._face = hash(Math.round(n.x), Math.round(n.y), 9) < 0.5 ? -1 : 1; n._slot = -1; }
+  const t = now + n._ph, cyc = 4.5 + (n._ph % 3.5), ct = t % cyc;
+  const fr = frames(n.sprite, 'idle');
+  const f = ct < 0.9 ? fr[Math.floor(ct * 4.5) % fr.length] : fr[0];
+  const d = Math.hypot(n.x - G.p.x, n.y - G.p.y);
+  if (d < 70) n._face = G.p.x < n.x ? -1 : 1;
+  else { const slot = Math.floor(t / 6.5); if (slot !== n._slot) { if (n._slot >= 0 && hash(slot, Math.round(n.x), 11) < 0.35) n._face = -n._face; n._slot = slot; } }
+  shadow(n.x, n.y, 6);
+  spr(f, n.x, n.y + 2, { flip: n._face < 0 });
+};
+
+// ---- Öğretici
+const TUT_STEPS = [
+  { t: 'Yürümek', d: '<b>W A S D</b> tuşlarıyla yürü.', ok: s => s.moved > 70 },
+  { t: 'Saldırı', d: 'Fareyle nişan al, <b>sol tık</b> ile saldır. (3 kez)', ok: s => s.atk >= 3 },
+  { t: 'Yetenekler', d: '<b>K</b> ile yetenek menüsünü aç. Seviye atladıkça puan kazanır, yeni yetenekler öğrenir ya da güçlendirirsin.', ok: () => G.panel && G.tab === 'skills' },
+  { t: 'Yetenek kullan', d: 'Menüyü kapat (<b>K</b> ya da <b>ESC</b>) ve <b>1</b> tuşuyla yeteneğini kullan. <b>1-4</b> tuşları yeteneklerin.', ok: s => s.skill >= 1 },
+  { t: 'Kaçınma', d: '<b>Boşluk</b> ya da <b>Shift</b> ile atıl. Düşman saldırılarından böyle kaçarsın.', ok: s => s.roll >= 1 },
+  { t: 'İksirler', d: '<b>Q</b> can iksiri, <b>R</b> mana iksiri içer. <b>Q</b>\'ya bas.', ok: s => s.drink >= 1 },
+  { t: 'Çanta', d: 'Sana bir hediye zırh verdim. <b>I</b> ile çantanı aç.', ok: () => G.panel && G.tab === 'inv', start: () => { const it = makeItem(2, 1, 'zirh'); G.inv.push(it); TUT.gift = it; } },
+  { t: 'Kuşanma', d: 'Hediye zırha <b>sağ tık</b> yap ve giy. Giydiğin zırh karakterinin görünüşünü de değiştirir.', ok: () => TUT.gift ? Object.values(G.eq).includes(TUT.gift) : true },
+  { t: 'Yetenek ağacı', d: '<b>T</b> ile yetenek ağacını aç. Her sınıfın 3 ağacı var: Tank, Şifacı ya da Hasar uzmanlığı seçebilirsin.', ok: () => G.panel && G.tab === 'talents' },
+  { t: 'Binek', d: 'Menüyü kapat ve <b>X</b> ile bineğine bin. Çok daha hızlı gidersin, ama savaşta binilmez.', ok: () => G.p.mounted },
+  { t: 'Hikâye', d: 'Köydeki <b>Kâhin Morvan</b>\'ın yanına git (başında sarı <b>!</b> var) ve <b>E</b> ile konuş. Hikâye buradan başlar.', ok: s => s.seer },
+  { t: 'Hazırsın!', d: '<b>M</b> harita · <b>J</b> görevler · <b>C</b> karakter · <b>B</b> şehre dönüş parşömeni · <b>H</b> başarımlar · <b>P</b> evcil hayvan<br>Eşyalarını şehirdeki tüccarlara satabilirsin. <b>ESC</b> menüsünden arkadaşını davet edebilirsin.', info: true },
+];
+const TUT = { on: false, i: 0, s: null, gift: null, el: null, lastHtml: '' };
+function tutStart() {
+  TUT.on = true; TUT.i = 0; TUT.s = { moved: 0, atk: 0, skill: 0, roll: 0, drink: 0, seer: false, lx: G.p.x, ly: G.p.y };
+  TUT.gift = null; G.tutDone = false; tutEnter(); tutRender();
+}
+function tutEnter() { const st = TUT_STEPS[TUT.i]; if (st && st.start) st.start(); }
+function tutEnd(skipped) {
+  TUT.on = false; G.tutDone = true; tutRender();
+  if (!skipped) { G.gold += 100; G.pots.hp += 2; G.pots.mp += 1; sfx('level'); toast('Öğretici bitti! +100 altın, +2 can iksiri, +1 mana iksiri'); burst(G.p.x, G.p.y - 10, '#ffd54a', 40, 120, 1); }
+  else toast('Öğretici geçildi. ESC menüsünden tekrar açabilirsin.');
+  save();
+}
+function tutNext() {
+  if (!TUT.on) return;
+  sfx('pick'); TUT.i++;
+  if (TUT.i >= TUT_STEPS.length) { tutEnd(false); return; }
+  tutEnter(); tutRender();
+}
+function tutRender() {
+  if (!TUT.el) {
+    TUT.el = document.createElement('div'); TUT.el.className = 'panel';
+    TUT.el.style.cssText = 'left:50%;bottom:100px;transform:translateX(-50%);width:min(460px,80vw);padding:10px 14px;display:none;pointer-events:auto';
+    document.body.appendChild(TUT.el);
+  }
+  const show = TUT.on && G && !G.dead && $ov.style.display !== 'flex';
+  if (!show) { if (TUT.el.style.display !== 'none') TUT.el.style.display = 'none'; return; }
+  const st = TUT_STEPS[TUT.i], n = TUT_STEPS.length;
+  const html = `<div style="display:flex;align-items:center;gap:8px"><b style="color:#c9a25a;font-size:13px">ÖĞRETİCİ ${TUT.i + 1}/${n}</b>
+      <div style="flex:1;height:5px;background:#1a1220;border:1px solid #3a2c1c"><div style="height:100%;width:${(TUT.i / n) * 100}%;background:#c9a25a"></div></div>
+      <button class="btn" style="flex:0 0 auto;padding:2px 8px;font-size:12px" onclick="tutEnd(true)">Öğreticiyi Geç</button></div>
+    <div style="font-size:18px;color:#ffd98a;margin:6px 0 2px">${st.t}</div>
+    <div style="color:#eadfca;font-size:14px;line-height:1.45">${st.d}</div>
+    ${st.info ? `<div class="row" style="margin-top:8px"><button class="btn big sel" onclick="tutNext()">Maceraya Başla</button></div>` : ''}`;
+  if (html !== TUT.lastHtml) { TUT.el.innerHTML = html; TUT.lastHtml = html; }
+  if (TUT.el.style.display !== 'block') TUT.el.style.display = 'block';
+}
+function tutTick() {
+  if (!TUT.on || !G) { tutRender(); return; }
+  const s = TUT.s;
+  s.moved += Math.hypot(G.p.x - s.lx, G.p.y - s.ly); s.lx = G.p.x; s.ly = G.p.y;
+  const st = TUT_STEPS[TUT.i];
+  if (st && !st.info && st.ok(s)) { TUT.doneT = (TUT.doneT || 0) + 1; if (TUT.doneT > 20) { TUT.doneT = 0; burst(G.p.x, G.p.y - 12, '#8fe08f', 14, 70, 0.6); tutNext(); } }
+  tutRender();
+}
+setInterval(tutTick, 25);
+// sayaçlar
+const _basicAttack18 = basicAttack;
+basicAttack = function () { if (TUT.on) TUT.s.atk++; return _basicAttack18.apply(this, arguments); };
+const _useSkill18 = useSkill;
+useSkill = function (i) { const sk = CLASSES[G.cls].skills[i], b = sk && G.cds[sk.id]; const r = _useSkill18.apply(this, arguments); if (TUT.on && sk && G.cds[sk.id] && G.cds[sk.id] !== b) TUT.s.skill++; return r; };
+const _roll18 = roll;
+roll = function () { if (TUT.on && !G.p.mounted) TUT.s.roll++; return _roll18.apply(this, arguments); };
+const _drink18 = drink;
+drink = function (k) { if (TUT.on) TUT.s.drink++; return _drink18.apply(this, arguments); };
+const _talkTo18 = talkTo;
+talkTo = function (n) { if (TUT.on && n.id === 'seer') TUT.s.seer = true; return _talkTo18.apply(this, arguments); };
+// yeni karakter -> öğretici
+const _startNew18 = startNew;
+startNew = function () { _startNew18.apply(this, arguments); if (G && !G.charLoaded) setTimeout(() => { if (G) tutStart(); }, 400); };
+const _newGame18 = newGame;
+newGame = function (opts) { TUT.on = false; _newGame18(opts); G.tutDone = !!(opts && opts.load && opts.load.tutDone); if (opts && opts.load) G.charLoaded = true; };
+const _saveExtra18 = saveExtra;
+saveExtra = function () { return Object.assign(_saveExtra18(), { tutDone: !!(G && G.tutDone) }); };
+// ESC menüsüne "Öğretici" butonu
+const _openMenu18 = openMenu;
+openMenu = function () {
+  _openMenu18();
+  if (!MENU_OPEN) return;
+  const btn = [...$ov.querySelectorAll('button')].find(b => b.textContent.includes('Ayarlar'));
+  if (btn) btn.insertAdjacentHTML('beforebegin', `<button class="btn big" onclick="closeMenu();tutStart()">Öğretici</button>`);
+};
 
 </script>
 </body>
